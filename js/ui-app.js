@@ -1,23 +1,14 @@
 
-// --- Clean, Short Chinese-Only Catalog Titles (Zero English Supplements) ---
 function shortenCatalogTitle(raw) {
+  // v9.13：只刪括號內的補充說明，保留 for、while、//、% 等關鍵字（原本會被刪走，例如「整除 與餘數 ：」）
   let s = String(raw || '').trim();
   if (!s) return '';
-  // Remove parentheticals containing English letters (e.g. （temp 暫存原則）, (Parallel Lists), (In-place Reverse))
-  s = s.replace(/[（(][^）)]*[A-Za-z][^）)]*[）)]/g, '');
-  // Remove standalone English/operator tokens and leftover colons/slashes
-  s = s.replace(/\b[A-Za-z][A-Za-z0-9_.+-]*\b/g, '');
-  s = s.replace(/\/\/|%|==|!=|<=|>=|\.\.\./g, '');
-  s = s.replace(/[：:]\s*$/g, '').replace(/^\s*[：:·\-—]+/g, '');
-  s = s.replace(/\s*[（(]\s*[）)]\s*/g, '');
-  s = s.replace(/\s{2,}/g, ' ').replace(/\s*與\s*$/g, '').replace(/^與\s*/g, '').trim();
-  // Trim overly long titles concisely
-  if (s.length > 15) s = s.slice(0, 15);
+  s = s.replace(/\s*[（(][^）)]*[）)]\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  s = s.replace(/^[：:·\-—\s]+|[：:\s]+$/g, '');
+  if (s.length > 20) s = s.slice(0, 20) + '…';
   return s || String(raw || '').trim();
 }
 
-// =========================================================================
-// PYTHON LAB v7.1 — UI APPLICATION CONTROLLER
 // =========================================================================
 
 let _toastTimer = null;
@@ -218,6 +209,7 @@ async function handleGoogleCredentialResponse(response) {
     idToken: response.credential || ''
   };
   applyLoggedInUser(profile);
+  startSessionTimer(true);
   closeLoginModal();
   showToast(`歡迎回來，${cleanName}`);
   if (window.MascotOEI) window.MascotOEI.react('welcome', `哈囉 ${cleanName}！一齊開始寫 Python！`);
@@ -250,6 +242,7 @@ function applyLoggedInUser(stu) {
 }
 
 function signOutUser() {
+  if (window.MascotOEI && typeof window.MascotOEI.hide === 'function') window.MascotOEI.hide();
   state.student = null;
   state.xp = 0;
   state.penalty = 0;
@@ -262,13 +255,16 @@ function signOutUser() {
   practiceState.done = {};
   practiceState.attempts = {};
   state.teacherShowAnswer = false;
+  if (typeof renderLeaderboardsLocked === 'function') renderLeaderboardsLocked();
   state.lastPasteBlocked = false;
   state.teacherAnsCache = {};
   state.teacherProfilesMap = null;
   state.selectedTargetEmail = '';
   state.userPicked = { graded: false, textbook: false, extra: false };
   state.activeId = { graded: '', textbook: '', extra: '' };
-  state.activeSubCode = '1.1';
+  state.activeSubCode = (PRACTICE_TAXONOMY[0] && PRACTICE_TAXONOMY[0].subs[0]) ? PRACTICE_TAXONOMY[0].subs[0][0] : '';
+  state.bookFilter = '全部';
+  state.drawerSearch = '';
   _lastProfileObj = null;
   _lastProgScores = [0, 0, 0, 0, 0, 0];
   Object.keys(_teacherStudentProgCache).forEach((k) => { delete _teacherStudentProgCache[k]; });
@@ -282,6 +278,8 @@ function signOutUser() {
   try {
     localStorage.removeItem(ACTIVE_USER_KEY);
     sessionStorage.removeItem('hkdse_py_id_token');
+    sessionStorage.removeItem(typeof SESSION_LOGIN_AT_KEY !== 'undefined' ? SESSION_LOGIN_AT_KEY : 'hkdse_py_t1_login_at');
+    stopSessionTimer();
   } catch (e) {}
 
   const tSel = document.getElementById('homeTeacherStudentSelect');
@@ -337,10 +335,10 @@ async function toggleTeacherOption(key) {
 
 // --- Home Page ---
 let _heroRingStats = {
-  total: { label: '總進度', pct: 0, num: '0/754' },
-  graded: { label: '計分練習', pct: 0, num: '0/142' },
-  textbook: { label: '課本例題', pct: 0, num: '0/95' },
-  extra: { label: '額外操練', pct: 0, num: '0/521' }
+  total: { label: '總進度', pct: 0, num: '0/368' },
+  graded: { label: '計分練習', pct: 0, num: '0/70' },
+  textbook: { label: '課本例題', pct: 0, num: '0/51' },
+  extra: { label: '額外操練', pct: 0, num: '0/247' }
 };
 
 function hlHeroRing(mod) {
@@ -367,9 +365,9 @@ function syncHomeProgress() {
   const g = Object.keys(state.completed || {}).length;
   const t = Object.keys(tbState.done || {}).length;
   const e = Object.keys(practiceState.done || {}).length;
-  const gTot = (typeof LEVELS !== 'undefined' && LEVELS.length) ? LEVELS.length : 142;
-  const tTot = (typeof TEXTBOOK_EXAMPLES !== 'undefined' && TEXTBOOK_EXAMPLES.length) ? TEXTBOOK_EXAMPLES.length : 95;
-  const eTot = getVisiblePracticeBank().length || 521;
+  const gTot = (typeof LEVELS !== 'undefined' && LEVELS.length) ? LEVELS.length : 70;
+  const tTot = (typeof TEXTBOOK_EXAMPLES !== 'undefined' && TEXTBOOK_EXAMPLES.length) ? TEXTBOOK_EXAMPLES.length : 51;
+  const eTot = getVisiblePracticeBank().length || 247;
   const total = g + t + e;
   const grandTotal = gTot + tTot + eTot;
 
@@ -405,12 +403,7 @@ function syncHomeProgress() {
   }
 }
 
-// =========================================================================
-// CONFIDENCE-WEIGHTED & DIFFICULTY-WEIGHTED ABILITY ENGINE
-// (Prevents 3/3 = 100% > 43/50 = 86%; uses visual radial boost for clarity)
-// =========================================================================
 
-// Visual radial curve: ensures 15%-35% scores render as a clear crystal polygon instead of a tiny dot
 function toVisualRadius(score, maxR) {
   const s = Math.max(0, Math.min(100, Number(score) || 0));
   if (s <= 0) return maxR * 0.14;
@@ -531,8 +524,6 @@ function updateProgrammingRadar(customCompleted, customTbDone, customPracticeDon
     });
   }
 
-  // Bayesian Confidence-Weighted Mastery:
-  // Combines volume saturation (prevents 3/3 = 100%) with weighted coverage against realistic term target (K=18)
   const K_SMOOTH = 18.0;
   const scores = wDone.map((wd, ax) => {
     if (wd <= 0) return 0;
@@ -549,9 +540,9 @@ function updateProgrammingRadar(customCompleted, customTbDone, customPracticeDon
     const qDoneCnt = Object.keys(compMap).filter((k) => compMap[k]).length;
     const tbDoneCnt = Object.keys(tbMap).filter((k) => tbMap[k]).length;
     const prDoneCnt = Object.keys(prMap).filter((k) => prMap[k]).length;
-    const qTotCnt = (typeof LEVELS !== 'undefined' && LEVELS.length) ? LEVELS.length : 142;
-    const tbTotCnt = (typeof TEXTBOOK_EXAMPLES !== 'undefined' && TEXTBOOK_EXAMPLES.length) ? TEXTBOOK_EXAMPLES.length : 95;
-    const prTotCnt = prBank.length || 521;
+    const qTotCnt = (typeof LEVELS !== 'undefined' && LEVELS.length) ? LEVELS.length : 70;
+    const tbTotCnt = (typeof TEXTBOOK_EXAMPLES !== 'undefined' && TEXTBOOK_EXAMPLES.length) ? TEXTBOOK_EXAMPLES.length : 51;
+    const prTotCnt = prBank.length || 247;
     const qPct = Math.min(100, (qDoneCnt / qTotCnt) * 100);
     const tbPct = Math.min(100, (tbDoneCnt / tbTotCnt) * 100);
     const prPct = Math.min(100, (prDoneCnt / prTotCnt) * 100);
@@ -598,7 +589,6 @@ function renderIct7Radar(p) {
     if (hasScore) taughtCount++;
 
     const rad = (-90 + i * (360 / 7)) * (Math.PI / 180);
-    // Untaught axis stays near center (0) so polygon NEVER invents fake scores
     const r = hasScore ? toVisualRadius(num, maxR) : 4;
     const x = cx + r * Math.cos(rad);
     const y = cy + r * Math.sin(rad);
@@ -657,9 +647,29 @@ async function refreshHomeProfileNow() {
   }
 }
 
+// v9.16.8：老師學生名單按班別、再按學號排序（唔再按文字排，避免 10 號排喺 2 號前面）
+function compareStudentByClassNo(a, b) {
+  const pick = (s) => {
+    const label = String((s && s.label) || '');
+    const m = label.match(/^\s*(\S+)\s+(\d+)\s*號/);
+    const cls = String((s && s.cls) || (m ? m[1] : '')).trim().toUpperCase();
+    const no = parseInt(String((s && s.no) || (m ? m[2] : '')).replace(/[^0-9]/g, ''), 10);
+    return { cls, no, label };
+  };
+  const A = pick(a), B = pick(b);
+  if (!A.cls && B.cls) return 1;
+  if (A.cls && !B.cls) return -1;
+  if (A.cls !== B.cls) return A.cls.localeCompare(B.cls, 'en', { numeric: true });
+  const aHas = !isNaN(A.no), bHas = !isNaN(B.no);
+  if (aHas && bHas && A.no !== B.no) return A.no - B.no;
+  if (aHas !== bHas) return aHas ? -1 : 1;
+  return A.label.localeCompare(B.label);
+}
+
 function populateTeacherStudentSelect(list) {
   const sel = document.getElementById('homeTeacherStudentSelect');
   if (!sel || !Array.isArray(list)) return;
+  list = list.slice().sort(compareStudentByClassNo);
   const prev = sel.value;
   sel.innerHTML = '<option value="">檢視本人</option>' + list.map((s) =>
     `<option value="${escapeHtml(s.email)}">${escapeHtml(s.label)}</option>`
@@ -678,7 +688,6 @@ async function onTeacherSelectStudent(email) {
     fetchHomeStudentProfile(state.selectedTargetEmail);
   }
 
-  // Also sync 6-Axis Programming Radar for the selected student!
   if (!state.selectedTargetEmail || state.selectedTargetEmail === selfEm) {
     updateProgrammingRadar(state.completed, tbState.done, practiceState.done);
     return;
@@ -757,11 +766,12 @@ function renderHomeLeaderboards(lbs, myRank) {
   renderRows('lbSelfBody', 'lbSelfMy', lbs.self || lbs.textbook || [], myRank.self || myRank.textbook, 'var(--accent-mint)');
 }
 
-// --- Tab Navigation (No Blank Page + Auto-Jump to First Uncompleted Question) ---
 async function switchTab(tabName) {
-  document.body.dataset.tab = state.tab;
   state.tab = tabName;
+  document.body.dataset.tab = tabName; // v9.12 fix: 原本喺改 tab 之前設定，會落後一個分頁
   state.filter = 'all';
+  state.drawerSearch = ''; // v9.12 fix: 避免上一個分頁的搜尋字眼殘留
+  if (typeof maybeRefreshAppConfig === 'function') maybeRefreshAppConfig();
 
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     const key = btn.dataset.nav || btn.dataset.mnav;
@@ -824,12 +834,12 @@ function showPracticeLoadingState() {
   document.getElementById('loadingPanel')?.classList.remove('hidden');
 }
 
-// --- Practice List Helpers (Clean Scoped Pill Bar + Seamless Stepping) ---
 function getFullTabList() {
   if (state.tab === 'graded') return (typeof LEVELS !== 'undefined' ? LEVELS : []);
   if (state.tab === 'textbook') {
     const all = (typeof TEXTBOOK_EXAMPLES !== 'undefined' ? TEXTBOOK_EXAMPLES : []);
-    return state.bookFilter === '全部' ? all : all.filter((x) => x.book === state.bookFilter);
+    // v9.12 fix: bookFilter 存的是「程式結構分類」，唔係 book 欄位
+    return state.bookFilter === '全部' ? all : all.filter((x) => getTextbookStructCat(x) === state.bookFilter);
   }
   if (state.tab === 'extra') return getVisiblePracticeBank().filter((q) => !state.activeSubCode || q.subCode === state.activeSubCode);
   return [];
@@ -852,7 +862,6 @@ function getActiveQuestion() {
 }
 
 // Scoped list shown in the top pill bar:
-// - graded: ONLY active lesson's 6 questions (so all 6 fit clearly without overflow!)
 // - textbook: current book filter's questions (auto-scrolls active pill into center)
 // - extra: current sub-unit's questions (auto-scrolls active pill into center)
 function getPillBarQuestions() {
@@ -883,6 +892,7 @@ function setFilter(f) {
 }
 
 function selectQuestion(id, manual = true) {
+  _editorErrLine = 0;
   if (manual) state.userPicked[state.tab] = true;
   state.activeId[state.tab] = id;
   state.lastPasteBlocked = false;
@@ -894,7 +904,6 @@ function selectQuestion(id, manual = true) {
 }
 
 function stepQuestion(dir) {
-  // Step across the full accessible list (in graded, crosses chapter boundaries seamlessly!)
   let pool = [];
   if (state.tab === 'graded') {
     pool = (typeof LEVELS !== 'undefined' ? LEVELS : []).filter((q) => isChapterUnlocked(q.ch));
@@ -915,7 +924,6 @@ function stepQuestion(dir) {
 }
 
 
-// Refresh ONLY top pills, catalog counts, and home progress (NEVER wipes current workbench feedback/output)
 function refreshPracticeBadgesOnly() {
   if (typeof syncHomeProgress === 'function') syncHomeProgress();
   if (window.innerWidth >= 1280 && state.desktopSidebarOpen) {
@@ -954,7 +962,7 @@ function handleGradedLessonClearCheck(q, beforeCleared) {
     if (window.CrystalBadgeEngine) {
       setTimeout(() => window.CrystalBadgeEngine.trigger({
         kind: 'graded',
-        lv: Math.max(1, (typeof LESSONS !== 'undefined' ? LESSONS.findIndex((l) => Number(l.ch) === Number(q.ch)) + 1 : Number(q.ch) || 1)),
+        lv: Math.max(1, (typeof LESSONS !== 'undefined' ? LESSONS.findIndex((l) => l.ch === q.ch) + 1 : Number(q.ch) || 1)),
         title: `完成 ${lesName} 全部題目`,
         subtitle: '正式解鎖下一課，繼續衝刺！',
         enableAudio: state.soundOn
@@ -966,7 +974,6 @@ function handleGradedLessonClearCheck(q, beforeCleared) {
 }
 
 
-// --- Segmented Paginated Number-Chip Navigator (No Dropdown, No Scrollbar, No Arrows, No ✓) ---
 const PAGE_SIZE_TB = 10;
 const PAGE_SIZE_EX = 12;
 const _qNavPage = { textbook: 0, extra: 0 };
@@ -992,7 +999,6 @@ function renderSegmentedQuestionNav(list, activeId, autoSyncPage = true) {
     return;
   }
 
-  // Graded Practice: strictly 1 single row (chips sit inline in Row 1)
   if (state.tab === 'graded') {
     rangeEl?.classList.add('hidden');
     row2El.classList.add('hidden');
@@ -1013,7 +1019,6 @@ function renderSegmentedQuestionNav(list, activeId, autoSyncPage = true) {
 
   // Textbook & Extra Practice:
   // Row 1 middle = horizontal range tabs (1-10, 11-20...)
-  // Row 2 = clean single-line chip row (NEVER breaks into 4 staggered lines!)
   inlineEl.classList.add('hidden');
   const pageSize = state.tab === 'extra' ? PAGE_SIZE_EX : PAGE_SIZE_TB;
   const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
@@ -1131,6 +1136,7 @@ async function renderCodingWorkbench(q) {
     : `${chIdx >= 0 ? chIdx + 1 : (q.tier || 1)}. ${String(q.title || '').replace(/^程度[一二三四五六1-6][：:]\s*/, '')}`;
   document.getElementById('codeTitle').textContent = cleanTitle;
   document.getElementById('codePrompt').innerHTML = renderPromptHtml(isTb ? (q.taskPrompt || q.concept || '') : (q.prompt || ''));
+  syncTierDiffUI(q);
   document.getElementById('codeFilename').textContent = isTb ? 'solution.py' : `${q.lcode || q.id}_${q.tier || 1}.py`;
   document.getElementById('codePassedBadge').classList.toggle('hidden', !passed);
   document.getElementById('codeNextBtn')?.classList.toggle('hidden', !passed);
@@ -1139,7 +1145,7 @@ async function renderCodingWorkbench(q) {
   const b2 = document.getElementById('codeBadge2');
   const isHard = !isTb && q.diff === 'hard';
   if (isTb) {
-    const topicBadge = cleanTopicLabel(q.chapter || '');
+    const topicBadge = (typeof getTextbookStructCat === 'function') ? getTextbookStructCat(q) : cleanTopicLabel(q.chapter || '');
     b1.textContent = topicBadge || '程式練習';
     b1.style.background = 'var(--accent-cyan-soft)';
     b1.style.color = 'var(--accent-cyan-ink)';
@@ -1165,9 +1171,12 @@ async function renderCodingWorkbench(q) {
   hintBox.classList.add('hidden');
   hintBtn.classList.remove('is-active');
   if (isHard) {
+    // v9.16.7：進階題冇提示，直接收起按鈕（慳位，手機按鈕列唔會逼）
     hintBtn.disabled = true;
-    hintBtn.textContent = '🔒 進階無提示';
+    hintBtn.textContent = '提示';
+    hintBtn.classList.add('hidden');
   } else {
+    hintBtn.classList.remove('hidden');
     hintBtn.disabled = false;
     hintBtn.textContent = '提示';
     document.getElementById('codeHintText').textContent = isTb ? (q.concept || '請參考筆記與預期輸出。') : (q.hint || '暫無提示');
@@ -1179,6 +1188,7 @@ async function renderCodingWorkbench(q) {
     const label = escapeHtml('"' + txt + '"');
     return `<button type="button" onclick="insertZhChip(${idx})" class="key-chip key-chip-cn">${label}</button>`;
   }).join('');
+  syncTierDiffUI(q);
 
   // Editor value
   const editor = document.getElementById('codeEditor');
@@ -1198,9 +1208,12 @@ async function renderCodingWorkbench(q) {
     }
   } else {
     ansBadge.classList.add('hidden');
-    const draft = loadDraft(state.tab, q.id);
+    const effStarter = getEffectiveStarter(q);
+    let draft = loadDraft(state.tab, q.id);
+    if (draft === null && getTierDiffMode(q) === 1) draft = loadLocalDraft(q.id); // v9.12 fix: 還原本機草稿
+    const hasRealDraft = (draft !== null && draft !== undefined && (String(draft).trim().length > 0 || !effStarter));
     const passedCode = (passed && state.passedCode[q.id]) ? state.passedCode[q.id] : null;
-    editor.value = draft !== null ? draft : (passedCode !== null ? passedCode : (q.starter || ''));
+    editor.value = hasRealDraft ? draft : (passedCode !== null ? passedCode : effStarter);
     markAuditSystemFill(editor.value, true);
   }
   updateLineNumbers();
@@ -1228,7 +1241,28 @@ async function renderCodingWorkbench(q) {
   }
 }
 
+// v9.12 fix: 本機草稿按帳戶分開儲存，並喺重新整理／重新登入後還原
+function lsDraftKey(qid) {
+  const em = (state.student && state.student.email) ? String(state.student.email).toLowerCase() : '';
+  return em ? ('pl_t1_draft_' + em + '_' + qid) : '';
+}
+
+function loadLocalDraft(qid) {
+  const k = lsDraftKey(qid);
+  if (!k) return null;
+  try { return localStorage.getItem(k); } catch (e) { return null; }
+}
+
 function updateLineNumbers() {
+  try {
+    const _q = getActiveQuestion();
+    const _ed = document.getElementById('codeEditor');
+    if (_q && _ed) {
+      pushEditorHistory(_q.id, _ed.value);
+      const _k = lsDraftKey(_q.id);
+      if (_k && _ed.value && _ed.value.trim() && !(isTeacherUser() && state.teacherShowAnswer)) localStorage.setItem(_k, _ed.value);
+    }
+  } catch (e) {}
   const editor = document.getElementById('codeEditor');
   const gutter = document.getElementById('lineNumbers');
   if (!editor || !gutter) return;
@@ -1237,7 +1271,26 @@ function updateLineNumbers() {
     saveDraft(state.tab, q.id, editor.value);
   }
   const lines = Math.max(1, editor.value.split('\n').length);
-  gutter.innerHTML = Array.from({ length: lines }, (_, i) => i + 1).join('<br>');
+  gutter.innerHTML = Array.from({ length: lines }, (_, i) => (i + 1 === _editorErrLine ? `<span class="ln-err">${i + 1}</span>` : String(i + 1))).join('<br>');
+}
+
+// v9.13：出錯時喺行號欄用紅色標示出錯行；同學一改程式就會自動清除
+let _editorErrLine = 0;
+function markEditorErrorLine(text) {
+  const m = String(text || '').match(/第\s*(\d+)\s*行/);
+  _editorErrLine = m ? Number(m[1]) : 0;
+  updateLineNumbers();
+}
+
+// v9.13：搵出仲未填寫的「填答案」空位（避免交咗未完成的程式而被扣分）
+function findBlankPlaceholderLine(code) {
+  const lines = String(code || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    // 只攔截「程式碼後面仲跟住 #___填答案___」的行（例如 total =  #___填答案___）；
+    // 整行都係註解的提示行唔會攔截，同學可以喺下一行自行補寫
+    if (/^\s*[^#\s][^#]*#.*填答案/.test(lines[i])) return i + 1;
+  }
+  return 0;
 }
 
 
@@ -1249,16 +1302,61 @@ function insertZhChip(idx) {
   }
 }
 
+// v9.13：用瀏覽器原生插入，令 Ctrl+Z／Cmd+Z 可以復原 Tab、Enter 縮排及中文字快捷鍵
+function editorInsertText(el, text) {
+  const s = el.selectionStart || 0;
+  const e = el.selectionEnd || 0;
+  let ok = false;
+  try {
+    if (typeof _silentAudit !== 'undefined') _silentAudit._ignoreInputUntil = Date.now() + 250;
+    ok = document.queryCommandSupported && document.queryCommandSupported('insertText') && document.execCommand('insertText', false, text);
+  } catch (err) { ok = false; }
+  if (!ok) {
+    el.value = el.value.slice(0, s) + text + el.value.slice(e);
+    el.selectionStart = el.selectionEnd = s + text.length;
+  }
+}
+
+// Shift+Tab：將所選各行（或目前一行）向左移 4 格
+function editorOutdent(el) {
+  const v = el.value;
+  const s = el.selectionStart || 0;
+  const e = el.selectionEnd || s;
+  const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+  let lineEnd = v.indexOf('\n', e > s && v[e - 1] === '\n' ? e - 1 : e);
+  if (lineEnd === -1) lineEnd = v.length;
+  const block = v.slice(lineStart, lineEnd);
+  const out = block.split('\n').map((ln) => ln.replace(/^( {1,4}|\t)/, '')).join('\n');
+  if (out === block) return;
+  el.setSelectionRange(lineStart, lineEnd);
+  editorInsertText(el, out);
+  el.setSelectionRange(lineStart, lineStart + out.length);
+  markAuditSystemFill(el.value);
+  updateLineNumbers();
+}
+
+// Backspace：游標前全是空格時，一次刪除一級縮排（4 格）
+function editorSmartBackspace(el) {
+  const s = el.selectionStart || 0;
+  if (s !== el.selectionEnd || s === 0) return false;
+  const v = el.value;
+  const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+  const before = v.slice(lineStart, s);
+  if (!before.length || /[^ ]/.test(before)) return false;
+  const cut = before.length % 4 === 0 ? 4 : before.length % 4;
+  el.setSelectionRange(s - cut, s);
+  editorInsertText(el, '');
+  markAuditSystemFill(el.value);
+  return true;
+}
+
 function insertCode(str) {
   const editor = document.getElementById('codeEditor');
   if (!editor) return;
-  const s = editor.selectionStart || 0;
-  const e = editor.selectionEnd || 0;
-  editor.value = editor.value.slice(0, s) + str + editor.value.slice(e);
+  editor.focus();
+  editorInsertText(editor, str);
   _silentAudit.keystrokes += Math.max(1, String(str || '').length);
   markAuditSystemFill(editor.value);
-  editor.focus();
-  editor.selectionStart = editor.selectionEnd = s + str.length;
   updateLineNumbers();
 }
 
@@ -1271,18 +1369,59 @@ function toggleHint() {
   if (!hidden && window.MascotOEI) window.MascotOEI.react('hint');
 }
 
+const _editorUndoMap = {};
+
+function pushEditorHistory(qid, val) {
+  if (!qid) return;
+  if (!_editorUndoMap[qid]) _editorUndoMap[qid] = [];
+  const stack = _editorUndoMap[qid];
+  if (stack.length && stack[stack.length - 1] === val) return;
+  stack.push(val);
+  if (stack.length > 40) stack.shift();
+}
+
+function undoCode() {
+  const q = getActiveQuestion();
+  const editor = document.getElementById('codeEditor');
+  if (!q || !editor) return;
+  const stack = _editorUndoMap[q.id] || [];
+  while (stack.length > 1 && stack[stack.length - 1] === editor.value) {
+    stack.pop();
+  }
+  if (stack.length > 0 && stack[stack.length - 1] !== editor.value) {
+    const prev = stack.pop();
+    editor.value = prev;
+    markAuditSystemFill(editor.value);
+    updateLineNumbers();
+    saveDraft(state.tab, q.id, prev); // v9.12 fix: scope 要同 loadDraft 一致
+    showToast('已復原上一步程式碼');
+  } else {
+    showToast('目前沒有可復原的紀錄', true);
+  }
+}
+
 function resetCode() {
   const q = getActiveQuestion();
   if (!q) return;
-  clearDraft(state.tab, q.id);
   const editor = document.getElementById('codeEditor');
-  editor.value = q.starter || '';
-  markAuditSystemFill(editor.value);
-  updateLineNumbers();
-  showToast('已重設程式碼');
+  const curVal = editor ? (editor.value || '') : '';
+  const starterVal = getEffectiveStarter(q);
+  if (curVal.trim() && curVal.trim() !== starterVal.trim()) {
+    if (!window.confirm('確定要重設成初始程式碼嗎？\n（如不小心按錯，重設後仍可按「↶ 復原」救回）')) {
+      return;
+    }
+    pushEditorHistory(q.id, curVal);
+  }
+  clearDraft(state.tab, q.id);
+  try { const _k = lsDraftKey(q.id); if (_k) localStorage.removeItem(_k); } catch (e) {}
+  if (editor) {
+    editor.value = starterVal;
+    markAuditSystemFill(editor.value);
+    updateLineNumbers();
+  }
+  showToast('已重設程式碼（按「↶ 復原」可救回）');
 }
 
-// --- Upgraded Interactive Dry-Run ---
 function stopDryRunAuto() {
   if (liveTrace.timer) {
     clearInterval(liveTrace.timer);
@@ -1298,7 +1437,7 @@ async function refreshDryRunTrace() {
   const stdin = document.getElementById('stdinInput')?.value || '';
   const tbody = document.getElementById('dryRunRows');
   const lineBox = document.getElementById('dryRunLinePreview');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">正在追蹤變數變化...</td></tr>';
+  if (tbody) tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">正在追蹤變量變化...</td></tr>';
   if (lineBox) lineBox.textContent = '載入追蹤中...';
 
   const res = await runLiveTrace(code, stdin);
@@ -1384,7 +1523,7 @@ function renderDryRunTable() {
 
   const entries = Object.entries(st.vars || {});
   if (!entries.length) {
-    tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">此行尚未建立變數（按「下一步」查看賦值結果）</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">此行尚未建立變量（按「下一步」查看賦值結果）</td></tr>';
     return;
   }
 
@@ -1397,6 +1536,15 @@ function renderDryRunTable() {
 }
 
 // --- Run & Submit ---
+// v9.13：手機／iPad 直向時，執行後自動捲動到「執行輸出」
+function revealOutputOnMobile(el) {
+  try {
+    if (!el || window.innerWidth >= 1024) return;
+    const r = el.getBoundingClientRect();
+    if (r.top < 60 || r.bottom > window.innerHeight - 80) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (e) {}
+}
+
 async function runCode(isSubmit) {
   const q = getActiveQuestion();
   if (!q) return;
@@ -1421,6 +1569,31 @@ async function runCode(isSubmit) {
     return;
   }
 
+  const blankLn = findBlankPlaceholderLine(code);
+  if (blankLn) {
+    outEl.textContent = `第 ${blankLn} 行仲有「填答案」空位未完成。\n請先把該行的 #_____填答案_____ 換成你的程式碼，再${isSubmit ? '提交' : '執行'}。`;
+    setBadge('未完成', 'err');
+    markEditorErrorLine(`第 ${blankLn} 行`);
+    playError();
+    if (window.MascotOEI) window.MascotOEI.react('alert', `第 ${blankLn} 行仲未填好呀！`);
+    revealOutputOnMobile(outEl);
+    return;
+  }
+
+  // v9.16.4：程式碼同起始碼一模一樣（未作任何修改）就提交 → 攔截並提示，唔會當錯答扣分
+  if (isSubmit) {
+    const _normCode = (s) => String(s || '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim();
+    const _starterNow = _normCode(getEffectiveStarter(q));
+    if (_starterNow && _normCode(code) === _starterNow) {
+      outEl.textContent = '你仲未修改起始程式碼。\n請先完成程式，再按「提交」批改（今次唔會扣分）。';
+      setBadge('未修改', 'err');
+      playError();
+      if (window.MascotOEI) window.MascotOEI.react('alert', '起始碼仲未改呀，完成咗先提交！');
+      revealOutputOnMobile(outEl);
+      return;
+    }
+  }
+
   // Ensure Pyodide is initialized before AST & execution
   if (!state.pyodide) {
     outEl.textContent = '首次載入 Python 3 引擎中，請稍候數秒...';
@@ -1430,14 +1603,16 @@ async function runCode(isSubmit) {
 
   const astRes = checkCodeAst(code, isTb ? [] : (q.forbiddenCalls || []));
   if (astRes.syntax_error) {
-    outEl.textContent = astRes.syntax_error;
+    outEl.textContent = formatBilingualPyError(astRes.syntax_error);
     setBadge('語法錯誤', 'err');
+    markEditorErrorLine(astRes.syntax_error);
     playError();
-    if (window.MascotOEI) window.MascotOEI.react('ast_warn');
+    if (window.MascotOEI) window.MascotOEI.react('alert', '有語法錯誤！睇下紅色標示嗰一行。');
+    revealOutputOnMobile(outEl);
     return;
   }
   if (astRes.issues.length > 0) {
-    outEl.textContent = 'AST 標準語法攔截：\n' + astRes.issues.join('\n');
+    outEl.textContent = '語法不符合要求：\n' + astRes.issues.join('\n');
     setBadge('語法攔截', 'err');
     playError();
     if (window.MascotOEI) window.MascotOEI.react('ast_warn');
@@ -1447,10 +1622,12 @@ async function runCode(isSubmit) {
   if (!isSubmit) {
     outEl.textContent = '執行中...';
     setBadge('執行中', 'info');
-    if (window.MascotOEI) window.MascotOEI.react('run', '全速執行你嘅 Python 程式中，請稍候...', 8000);
+    if (window.MascotOEI) window.MascotOEI.react('run', '執行中，請稍候...', 8000);
     const res = await runPythonCode(code, stdinVal, isTb ? '' : (q.checkFile || ''));
-    outEl.textContent = res.ok ? (res.output || '（執行成功，無輸出）') : `執行錯誤：${res.error}`;
+    outEl.textContent = res.ok ? (res.output || '（執行成功，無輸出）') : `執行錯誤：\n${formatBilingualPyError(res.error)}`;
     setBadge(res.ok ? '執行完成' : '執行錯誤', res.ok ? 'info' : 'err');
+    markEditorErrorLine(res.ok ? '' : res.error);
+    revealOutputOnMobile(outEl);
     if (isTb) {
       document.getElementById('diffActual').textContent = res.ok ? res.output : res.error;
     }
@@ -1468,14 +1645,14 @@ async function runCode(isSubmit) {
   state.attempts[q.id] = (state.attempts[q.id] || 0) + 1;
   outEl.textContent = '正在執行測試並連線雲端批改...';
   setBadge('批改中', 'info');
-  if (window.MascotOEI) window.MascotOEI.react('run', '全速跑測試同連線雲端批改中，請稍候...', 12000);
+  if (window.MascotOEI) window.MascotOEI.react('run', '批改中，請稍候...', 12000);
 
   const submitBtn = document.getElementById('submitCodeBtn');
   if (submitBtn) submitBtn.disabled = true;
   try {
   if (isTb) {
     const res = await runPythonCode(code, q.stdin || '');
-    outEl.textContent = res.ok ? (res.output || '（無輸出）') : `執行錯誤：${res.error}`;
+    outEl.textContent = res.ok ? (res.output || '（無輸出）') : `執行錯誤：\n${formatBilingualPyError(res.error)}`;
     document.getElementById('diffActual').textContent = res.ok ? res.output : res.error;
 
     const tbFlags = [...(astRes.ai_flags || [])];
@@ -1499,7 +1676,7 @@ async function runCode(isSubmit) {
         ability: q.concept || '',
         progressPct: tbAll.length ? Math.round((tbDoneNow / tbAll.length) * 100) + '%' : ''
       },
-      code: code.slice(0, 1500),
+      code: code.slice(0, 20000), // v9.14：伺服器會重新執行完整程式碼
       output: res.ok ? res.output : '',
       hasError: !res.ok
     });
@@ -1513,6 +1690,8 @@ async function runCode(isSubmit) {
       refreshPracticeBadgesOnly();
       return;
     }
+    markEditorErrorLine(res.ok ? '' : res.error);
+    revealOutputOnMobile(outEl);
     if (!cloudRes || cloudRes.status !== 'ok') {
       setBadge('連線異常', 'err');
       outEl.textContent = (cloudRes && cloudRes.message) || '雲端批改失敗，請稍後再試。';
@@ -1531,7 +1710,11 @@ async function runCode(isSubmit) {
       if (window.MascotOEI) window.MascotOEI.react('pass');
       refreshPracticeBadgesOnly();
     } else {
-      setBadge('輸出未符合', 'err');
+      setBadge(cloudRes.hardcoded ? '直接輸出答案' : '輸出未符合', 'err');
+      if (cloudRes.hardcoded) outEl.textContent = cloudRes.message;
+      else if (cloudRes.actual !== undefined && cloudRes.actual !== '' && cloudRes.actual !== (res.ok ? res.output : res.error)) {
+        document.getElementById('diffActual').textContent = cloudRes.actual;
+      }
       if (cloudRes.message) showToast(cloudRes.message, true);
       playError();
       if (window.MascotOEI) window.MascotOEI.react('wrong');
@@ -1555,7 +1738,7 @@ async function runCode(isSubmit) {
       tier: q.typeLabel || '',
       attempts: state.attempts[q.id] || 1,
       aiFlags: flags,
-      code: code.slice(0, 1500),
+      code: code.slice(0, 20000), // v9.14：伺服器會重新執行完整程式碼
       outputs,
       errors
     });
@@ -1570,6 +1753,16 @@ async function runCode(isSubmit) {
       if (cloudRes && cloudRes.status === 'ok' && cloudRes.passed) handleGradedLessonClearCheck(q, beforeCleared);
       return;
     }
+    const srvErr = (cloudRes && Array.isArray(cloudRes.details)) ? (cloudRes.details.find((x) => x.err) || {}).actual : '';
+    markEditorErrorLine(srvErr || errors.find(Boolean) || '');
+    if (cloudRes && cloudRes.hardcoded) {
+      outEl.textContent = cloudRes.message || '請用程式計算出結果，唔好直接 print 答案。';
+      setBadge('直接輸出答案', 'err');
+      playError();
+      if (window.MascotOEI) window.MascotOEI.react('alert', '要用程式計出答案呀，唔好直接 print！');
+      return;
+    }
+    revealOutputOnMobile(outEl);
     if (!cloudRes || cloudRes.status !== 'ok') {
       setBadge('連線異常', 'err');
       outEl.textContent = (cloudRes && cloudRes.message) || '雲端批改失敗';
@@ -1577,9 +1770,14 @@ async function runCode(isSubmit) {
       if (window.MascotOEI) window.MascotOEI.react('alert', (cloudRes && cloudRes.message) || '雲端連線異常，請稍後再試。');
       return;
     }
-    outEl.textContent = (cloudRes.details || []).map((d) =>
-      `測試 #${d.idx}: ${d.ok ? 'PASS ✓' : 'FAIL ✗'}\n  實際輸出: ${d.actual || '（無輸出）'}`
-    ).join('\n\n');
+    outEl.textContent = (cloudRes.details || []).map((d) => {
+      const tObj = tests[(d.idx || 1) - 1] || {};
+      const rawIn = String(tObj.stdin || '').trim();
+      const inDisp = rawIn ? rawIn.split('\n').join(' , ') : '（無輸入）';
+      const hasErr = d.err !== undefined ? Boolean(d.err) : Boolean(errors[(d.idx || 1) - 1]);
+      const actDisp = hasErr ? formatBilingualPyError(d.actual) : (d.actual || '（無輸出）');
+      return `測試 #${d.idx}: ${d.ok ? 'PASS ✓' : 'FAIL ✗'}\n  測試輸入: ${inDisp}\n  實際輸出: ${actDisp}`;
+    }).join('\n\n');
 
     if (cloudRes.passed) {
       state.completed[q.id] = true;
@@ -1683,13 +1881,12 @@ async function submitDqUnified() {
   fb.style.background = 'var(--accent-cyan-soft)';
   fb.style.color = 'var(--accent-cyan-ink)';
   fb.textContent = '正在雲端核對答案...';
-  if (window.MascotOEI) window.MascotOEI.react('run', '奔跑傳送答案去雲端核對中...', 10000);
+  if (window.MascotOEI) window.MascotOEI.react('run', '批改中，請稍候...', 10000);
 
   state.attempts[q.id] = (state.attempts[q.id] || 0) + 1;
   const beforeCleared = getChapterStats(q.ch).cleared;
 
   try {
-    // Try unified GAS v8 'BOTH' endpoint first; seamlessly fall back to GAS v6 A->B if needed
     let res = await callCloudGrader({
       action: 'grade',
       kind: 'level_debug_quiz',
@@ -1798,7 +1995,7 @@ async function submitDryRunFindOut() {
   fb.style.background = 'var(--accent-cyan-soft)';
   fb.style.color = 'var(--accent-cyan-ink)';
   fb.textContent = '正在雲端核對輸出...';
-  if (window.MascotOEI) window.MascotOEI.react('run', '全速核對你嘅空運行輸出中...', 10000);
+  if (window.MascotOEI) window.MascotOEI.react('run', '批改中，請稍候...', 10000);
 
   state.attempts[q.id] = (state.attempts[q.id] || 0) + 1;
   const beforeCleared = getChapterStats(q.ch).cleared;
@@ -1935,7 +2132,7 @@ async function submitExtraAnswer() {
   fb.style.background = 'var(--accent-cyan-soft)';
   fb.style.color = 'var(--accent-cyan-ink)';
   fb.textContent = '雲端批改中...';
-  if (window.MascotOEI) window.MascotOEI.react('run', '全速批改你嘅答案中，請稍候...', 10000);
+  if (window.MascotOEI) window.MascotOEI.react('run', '批改中，請稍候...', 10000);
 
   practiceState.attempts[q.id] = (practiceState.attempts[q.id] || 0) + 1;
   const prVisAll = getVisiblePracticeBank();
@@ -2002,9 +2199,8 @@ function buildCatalogHtml() {
       : Object.keys(LESSON_SHORT_TITLES).map((k) => ({ ch: Number(k), term: Number(k) <= 11 ? 1 : 2, lcode: 'L' + String(k).padStart(2, '0'), title: LESSON_SHORT_TITLES[k] }));
     const t1 = lessonsArr.filter((l) => l.term === 1);
     const t2 = lessonsArr.filter((l) => l.term === 2);
-    const renderSec = (label, arr) => `
+    const renderSec = (arr) => `
       <div class="space-y-1.5">
-        <p class="t-mono font-semibold m-0 px-1" style="color: var(--ink-muted);">${label}</p>
         ${arr.map((les) => {
           const st = getChapterStats(les.ch);
           const unl = isChapterUnlocked(les.ch);
@@ -2016,34 +2212,40 @@ function buildCatalogHtml() {
           </button>`;
         }).join('')}
       </div>`;
-    return { title: '計分練習目錄', html: renderSec('上學期必修 D', t1) + renderSec('下學期選修 C', t2) };
+    return { title: '計分練習目錄', html: renderSec(t1) };
   }
 
   if (state.tab === 'textbook') {
-    const books = ['全部', 'D1', 'D2', 'CP', 'XC', 'WB'];
-    const labels = { '全部': '全部', D1: 'D1', D2: 'D2', CP: '測試站', XC: '選修C', WB: '作業' };
+    const structCats = (typeof TEXTBOOK_STRUCT_CATS !== 'undefined' && Array.isArray(TEXTBOOK_STRUCT_CATS))
+      ? TEXTBOOK_STRUCT_CATS
+      : ['全部'];
+    const allTb = (typeof TEXTBOOK_EXAMPLES !== 'undefined' ? TEXTBOOK_EXAMPLES : []);
     const qStr = state.drawerSearch;
-    const items = (typeof TEXTBOOK_EXAMPLES !== 'undefined' ? TEXTBOOK_EXAMPLES : []).filter((ex) =>
-      (state.bookFilter === '全部' || ex.book === state.bookFilter) &&
-      (`${ex.id} ${ex.chapter} ${ex.title} ${ex.page || ''}`).toLowerCase().includes(qStr)
-    );
-    const listHtml = items.length ? items.map((ex, idx) => `
-      <button type="button" data-qid="${escapeHtml(ex.id)}" onclick="jumpFromDrawer(this.dataset.qid)" class="drawer-item ${state.activeId.textbook === ex.id ? 'is-active' : ''}">
+    const items = allTb.filter((ex) => {
+      const cat = typeof getTextbookStructCat === 'function' ? getTextbookStructCat(ex) : '';
+      return (state.bookFilter === '全部' || cat === state.bookFilter) &&
+        (`${ex.id} ${cat} ${ex.title} ${ex.concept || ''}`).toLowerCase().includes(qStr);
+    });
+    const listHtml = items.length ? items.map((ex, idx) => {
+      return `<button type="button" data-qid="${escapeHtml(ex.id)}" onclick="jumpFromDrawer(this.dataset.qid)" class="drawer-item ${state.activeId.textbook === ex.id ? 'is-active' : ''}">
         <span class="t-ctrl truncate">${idx + 1}. ${escapeHtml(shortenCatalogTitle(ex.title))}</span>
         <span class="t-mono shrink-0" style="color: ${tbState.done[ex.id] ? 'var(--accent-mint-ink)' : 'var(--ink-muted)'};">${tbState.done[ex.id] ? '✓' : '›'}</span>
-      </button>
-    `).join('') : '<p class="t-ctrl text-center py-4" style="color: var(--ink-muted);">找不到符合例題</p>';
+      </button>`;
+    }).join('') : '<p class="t-ctrl text-center py-4" style="color: var(--ink-muted);">找不到符合例題</p>';
 
     return {
-      title: '課本例題目錄',
-      listHtml,
+      title: '課本例題（按程式結構分類）',
       html: `
-        <input type="text" data-cat-search="1" value="${escapeHtml(state.drawerSearch)}" oninput="onCatalogSearch(this)" placeholder="搜尋章節或關鍵字..." class="w-full surface-well px-3 py-2 t-ctrl outline-none" style="color: var(--ink-primary);" />
-        <div class="flex flex-wrap gap-1.5">
-          ${books.map((b) => `<button type="button" data-book="${escapeHtml(b)}" onclick="setTextbookBookFilter(this.dataset.book)" class="t-mono px-2.5 py-1 rounded-full border-0 cursor-pointer" style="background: ${state.bookFilter === b ? '#E6FF00' : 'var(--bg-well)'}; color: ${state.bookFilter === b ? '#111111' : 'var(--ink-primary)'}; font-weight: ${state.bookFilter === b ? '700' : '500'};">${labels[b]}</button>`).join('')}
+        <div class="flex flex-wrap gap-1.5 pb-1">
+          ${structCats.map((c) => {
+            const cnt = c === '全部' ? allTb.length : allTb.filter((ex) => (typeof getTextbookStructCat === 'function' ? getTextbookStructCat(ex) : '') === c).length;
+            return `<button type="button" data-book="${escapeHtml(c)}" onclick="setBookFilter(this.dataset.book)" class="btn-glass py-1 px-2.5 t-mono ${state.bookFilter === c ? 'is-active' : ''}">${escapeHtml(c)} (${cnt})</button>`;
+          }).join('')}
         </div>
+        <input type="text" data-cat-search="1" value="${escapeHtml(state.drawerSearch)}" oninput="onCatalogSearch(this)" placeholder="搜尋結構、關鍵字或題目..." class="w-full surface-well px-3 py-2 t-ctrl outline-none" style="color: var(--ink-primary);" />
         <div data-cat-list="1" class="space-y-1.5">${listHtml}</div>
-      `
+      `,
+      listHtml
     };
   }
 
@@ -2108,6 +2310,16 @@ function onCatalogSearch(inp) {
   } else {
     renderCatalogIntoTargets();
   }
+}
+
+// v9.12 fix: 課本例題目錄的分類按鈕及搜尋框原本呼叫咗未定義的 setBookFilter / setDrawerSearch
+function setBookFilter(cat) {
+  setTextbookBookFilter(cat || '全部');
+  renderCatalogIntoTargets();
+}
+
+function setDrawerSearch(val) {
+  onCatalogSearch(val);
 }
 
 function setTextbookBookFilter(book) {
@@ -2242,18 +2454,23 @@ function bindSecurityAndErgonomics() {
         }
         if (e.key === 'Tab') {
           e.preventDefault();
-          insertCode('    ');
+          if (e.shiftKey) { editorOutdent(el); } else { insertCode('    '); }
+          return;
+        }
+        if (e.key === 'Backspace' && editorSmartBackspace(el)) {
+          e.preventDefault();
+          _silentAudit.keystrokes += 1;
+          updateLineNumbers();
           return;
         }
         if (e.key === 'Enter') {
           const s = el.selectionStart || 0;
           const lineStart = el.value.lastIndexOf('\n', s - 1) + 1;
           const curLine = el.value.slice(lineStart, s);
-          const indent = (curLine.match(/^\s*/) || [''])[0];
+          const indent = (curLine.match(/^[ \t]*/) || [''])[0];
           const extra = curLine.trimEnd().endsWith(':') ? '    ' : '';
           e.preventDefault();
-          el.value = el.value.slice(0, s) + '\n' + indent + extra + el.value.slice(el.selectionEnd || s);
-          el.selectionStart = el.selectionEnd = s + 1 + indent.length + extra.length;
+          editorInsertText(el, '\n' + indent + extra);
           _silentAudit.keystrokes += 1;
           markAuditSystemFill(el.value);
           updateLineNumbers();
@@ -2292,6 +2509,7 @@ function bindSecurityAndErgonomics() {
     });
 
     el.addEventListener('input', (e) => {
+      if (id === 'codeEditor' && _editorErrLine) { _editorErrLine = 0; updateLineNumbers(); }
       const curLen = (el.value || '').length;
       const delta = curLen - _silentAudit.lastLen;
       if (Date.now() > _silentAudit._ignoreInputUntil) {
@@ -2345,6 +2563,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const bootTok = getIdToken();
   if (saved && saved.email && bootTok && !isIdTokenExpiredLocally(bootTok)) {
     applyLoggedInUser(saved);
+    startSessionTimer(false);
     loadCloudProgressByEmail(saved.email);
     ensureModuleQuestionsLoaded('quest', false, true);
     prefetchAllModulesInBackground();
@@ -2364,8 +2583,8 @@ window.addEventListener('DOMContentLoaded', () => {
 // =========================================================================
 // FREE CODING SANDBOX (NO GRADING, NO XP DEDUCTION, NO SERVER LOGGING)
 // =========================================================================
-const SANDBOX_CODE_KEY = 'pl_v8_sandbox_code';
-const SANDBOX_STDIN_KEY = 'pl_v8_sandbox_stdin';
+const SANDBOX_CODE_KEY = 'pl_t1_sandbox_code';
+const SANDBOX_STDIN_KEY = 'pl_t1_sandbox_stdin';
 const sandboxState = {
   inited: false,
   running: false,
@@ -2401,18 +2620,22 @@ function initSandboxView() {
       }
       if (e.key === 'Tab') {
         e.preventDefault();
-        insertSandboxCode('    ');
+        if (e.shiftKey) { editorOutdent(ed); onSandboxEditorInput(); } else { insertSandboxCode('    '); }
+        return;
+      }
+      if (e.key === 'Backspace' && editorSmartBackspace(ed)) {
+        e.preventDefault();
+        onSandboxEditorInput();
         return;
       }
       if (e.key === 'Enter') {
         const s = ed.selectionStart || 0;
         const lineStart = ed.value.lastIndexOf('\n', s - 1) + 1;
         const curLine = ed.value.slice(lineStart, s);
-        const indent = (curLine.match(/^\s*/) || [''])[0];
+        const indent = (curLine.match(/^[ \t]*/) || [''])[0];
         const extra = curLine.trimEnd().endsWith(':') ? '    ' : '';
         e.preventDefault();
-        ed.value = ed.value.slice(0, s) + '\n' + indent + extra + ed.value.slice(ed.selectionEnd || s);
-        ed.selectionStart = ed.selectionEnd = s + 1 + indent.length + extra.length;
+        editorInsertText(ed, '\n' + indent + extra);
         onSandboxEditorInput();
       }
     });
@@ -2619,7 +2842,7 @@ async function refreshSandboxDryRun() {
   const stdin = document.getElementById('sandboxStdin')?.value || '';
   const tbody = document.getElementById('sandboxDryRunRows');
   const lineBox = document.getElementById('sandboxDryRunLinePreview');
-  if (tbody) tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">正在追蹤變數變化...</td></tr>';
+  if (tbody) tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">正在追蹤變量變化...</td></tr>';
   if (lineBox) lineBox.textContent = '載入追蹤中...';
 
   const res = await runLiveTrace(code, stdin);
@@ -2691,7 +2914,7 @@ function renderSandboxDryRunTable() {
   }
   const entries = Object.entries(st.vars || {});
   if (!entries.length) {
-    tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">此行尚未建立變數（按「下一步」查看賦值結果）</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="2" class="py-2 text-center" style="color: var(--ink-muted);">此行尚未建立變量（按「下一步」查看賦值結果）</td></tr>';
     return;
   }
   tbody.innerHTML = entries.map(([k, v]) => {
@@ -2745,3 +2968,228 @@ function renderPromptHtml(raw) {
   return blocks.join('');
 }
 
+function formatBilingualPyError(rawErr) {
+  const err = String(rawErr || '').trim();
+  if (!err) return '';
+  let zh = '';
+  const nameMatch = err.match(/NameError:\s*name\s+'([^']+)'\s+is not defined/i);
+  if (/IndentationError/i.test(err)) {
+    if (/expected an indented block/i.test(err)) {
+      zh = '【縮排錯誤】if / elif / else / while / for 冒號 (:) 的下一行必須按 Tab（4 個空格）向內縮排。';
+    } else if (/unindent does not match/i.test(err)) {
+      zh = '【縮排對齊錯誤】此行縮排格數與外層 if / else 未對齊，請檢查空格數量（每層 4 格）。';
+    } else {
+      zh = '【縮排錯誤】請檢查每一層縮排是否整齊（每層 4 個空格，避免混用空格與 Tab）。';
+    }
+  } else if (/TabError/i.test(err)) {
+    zh = '【縮排符號混用】混用了 Tab 與空白鍵縮排，請統一使用 4 個空格。';
+  } else if (/SyntaxError/i.test(err)) {
+    if (/expected ':'/i.test(err)) {
+      zh = '【語法錯誤】if / elif / else / while / for 行尾漏了冒號「:」。';
+    } else if (/unterminated string|EOL while scanning/i.test(err)) {
+      zh = '【字串引號未閉合】請檢查雙引號 "..." 或單引號是否成對出現。';
+    } else if (/was never closed|unmatched/i.test(err)) {
+      zh = '【括號未成對】請檢查圓括號 ( ) 或方括號 [ ] 是否有漏寫右括號。';
+    } else {
+      zh = '【語法錯誤】常見原因：漏了冒號「:」、比較相等誤寫成「=」（應為「==」）、引號或括號未成對，或 elif / else 縮排錯位。';
+    }
+  } else if (nameMatch) {
+    zh = `【變量名稱未定義】找不到變量或函式「${nameMatch[1]}」，請檢查串字、大小寫，或是否在該條件分支內尚未設定此變量。`;
+  } else if (/UnboundLocalError/i.test(err)) {
+    zh = '【變量尚未賦值】程式嘗試讀取某變量前未有先給它數值，請檢查所有分支是否都有為該變量賦值。';
+  } else if (/TypeError/i.test(err)) {
+    zh = '【數據類型錯誤】不能將文字 (str) 與數字 (int/float) 直接運算或比較，請檢查是否漏了 int() / float() / str() 轉換。';
+  } else if (/ValueError/i.test(err)) {
+    zh = '【數值轉換錯誤】無法將輸入文字轉成數字，請檢查 int(input()) / float(input()) 與測試輸入順序是否一致。';
+  } else if (/EOFError/i.test(err)) {
+    zh = '【輸入次數過多】程式呼叫 input() 的次數多於測試輸入行數，請檢查是否多寫了 input()（或在無效分支不應讀取額外輸入）。';
+  } else if (/ZeroDivisionError/i.test(err)) {
+    zh = '【除以零錯誤】除數不可為 0，請先用 if 檢查分母不為 0。';
+  } else if (/IndexError/i.test(err)) {
+    zh = '【索引超出範圍】存取列表或字串的位置超出了現有長度（記住 Python 索引由 0 開始）。';
+  } else if (/KeyError/i.test(err)) {
+    zh = '【找不到鍵值】字典中不存在指定的鍵，請檢查拼寫。';
+  } else if (/AttributeError/i.test(err)) {
+    zh = '【屬性或方法錯誤】該數據類型不支援此方法，請檢查方法名稱是否拼寫正確。';
+  } else {
+    zh = '【程式執行錯誤】請對照上方英文錯誤行號檢查語法、縮排及變量類型。';
+  }
+  return `${err}\n${zh}`;
+}
+
+// --- 2-Hour Auto-Logout & 5-Minute Save Warning ---
+let _sessionTickTimer = null;
+let _sessionWarnShown = false;
+
+function saveSessionDraftNow(silent = false) {
+  try {
+    const q = getActiveQuestion();
+    const ed = document.getElementById('codeEditor');
+    if (q && ed && (state.tab === 'graded' || state.tab === 'textbook')) {
+      saveDraft(state.tab, q.id, ed.value || ''); // v9.12 fix: scope 要同 loadDraft 一致
+      const _k = lsDraftKey(q.id);
+      if (_k && ed.value && ed.value.trim()) localStorage.setItem(_k, ed.value);
+    }
+    const dr = document.getElementById('drAnsInput');
+    if (q && dr && state.tab === 'graded' && q.type === 'dryrun') {
+      saveDraft('dr', q.id, dr.value || '');
+    }
+    const sb = document.getElementById('sandboxEditor');
+    if (sb) localStorage.setItem('pl_t1_sandbox_code', sb.value || '');
+    const sbIn = document.getElementById('sandboxStdin');
+    if (sbIn) localStorage.setItem('pl_t1_sandbox_stdin', sbIn.value || '');
+    if (!silent) {
+      showToast('已儲存目前程式碼草稿！請記得按「提交批改」同步至雲端。');
+      closeSessionWarnModal();
+    }
+  } catch (e) {}
+}
+
+function closeSessionWarnModal() {
+  document.getElementById('sessionWarnModal')?.classList.add('hidden');
+}
+
+function reloginFromSessionWarn() {
+  saveSessionDraftNow(true);
+  closeSessionWarnModal();
+  openLoginModal();
+}
+
+function stopSessionTimer() {
+  if (_sessionTickTimer) {
+    clearInterval(_sessionTickTimer);
+    _sessionTickTimer = null;
+  }
+  _sessionWarnShown = false;
+  closeSessionWarnModal();
+}
+
+function startSessionTimer(resetLoginTime = false) {
+  stopSessionTimer();
+  const key = (typeof SESSION_LOGIN_AT_KEY !== 'undefined') ? SESSION_LOGIN_AT_KEY : 'hkdse_py_t1_login_at';
+  const durMs = (typeof SESSION_DURATION_MS !== 'undefined') ? SESSION_DURATION_MS : (2 * 60 * 60 * 1000);
+  const warnMs = (typeof SESSION_WARN_BEFORE_MS !== 'undefined') ? SESSION_WARN_BEFORE_MS : (5 * 60 * 1000);
+
+  let loginAt = 0;
+  try {
+    if (resetLoginTime) {
+      loginAt = Date.now();
+      sessionStorage.setItem(key, String(loginAt));
+    } else {
+      loginAt = Number(sessionStorage.getItem(key) || 0);
+      if (!loginAt) {
+        loginAt = Date.now();
+        sessionStorage.setItem(key, String(loginAt));
+      }
+    }
+  } catch (e) {
+    loginAt = Date.now();
+  }
+
+  const tick = () => {
+    if (!state.student || !state.student.email) {
+      stopSessionTimer();
+      return;
+    }
+    const remaining = (loginAt + durMs) - Date.now();
+    if (remaining <= 0) {
+      saveSessionDraftNow(true);
+      stopSessionTimer();
+      signOutUser();
+      showToast('已登入滿 2 小時，系統已自動儲存草稿並登出，請重新登入。', true);
+      return;
+    }
+    if (remaining <= warnMs) {
+      const totalSec = Math.max(0, Math.ceil(remaining / 1000));
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const ss = String(totalSec % 60).padStart(2, '0');
+      const cdEl = document.getElementById('sessionWarnCountdown');
+      if (cdEl) cdEl.textContent = `${mm}:${ss}`;
+      if (!_sessionWarnShown) {
+        _sessionWarnShown = true;
+        document.getElementById('sessionWarnModal')?.classList.remove('hidden');
+        if (window.MascotOEI) window.MascotOEI.react('alert', '仲有 5 分鐘自動登出，記得 Save 程式碼呀！');
+      }
+    }
+  };
+
+  tick();
+  _sessionTickTimer = setInterval(tick, 1000);
+}
+
+// --- Tier 3 & 4 Self-Selected Difficulty (1: Guided Fill-in-the-Blank, 2: Blank + Chinese Chips Only) ---
+const _tierDiffPref = {};
+
+function isTierSelectable(q) {
+  return Boolean(q && state.tab === 'graded' && q.type === 'py' && (Number(q.tier) === 3 || Number(q.tier) === 4));
+}
+
+function getTierDiffMode(q) {
+  if (!isTierSelectable(q)) return 1;
+  return _tierDiffPref[q.id] === 2 ? 2 : 1;
+}
+
+function getEffectiveStarter(q) {
+  if (!q) return '';
+  if (isTierSelectable(q) && getTierDiffMode(q) === 2) return '';
+  return q.starter || '';
+}
+
+function syncTierDiffUI(q) {
+  document.body.dataset.tab = state.tab;
+  const bar = document.getElementById('tierDiffBar');
+  const lbl = document.getElementById('tierDiffLabel');
+  const sw = document.getElementById('sw-tierDiff');
+  const badge = document.getElementById('tierDiffStateBadge');
+  const btn = document.getElementById('tierDiffToggleBtn');
+  const synGrp = document.getElementById('syntaxHelperGroup');
+  const helperRow = document.getElementById('editorHelperRow');
+  const zhSlot = document.getElementById('chineseHelperSlot');
+  const selectable = isTierSelectable(q);
+  if (bar) bar.classList.toggle('hidden', !selectable);
+  const isTwoStar = selectable && getTierDiffMode(q) === 2;
+  if (sw) sw.classList.toggle('is-on', isTwoStar);
+  if (btn) btn.setAttribute('aria-pressed', isTwoStar ? 'true' : 'false');
+  if (lbl) lbl.textContent = isTwoStar ? '★★ 難度二星' : '★ 難度一星';
+  if (badge) {
+    badge.textContent = isTwoStar ? 'ON' : 'OFF';
+    badge.style.background = isTwoStar ? 'var(--accent-lemon-soft)' : 'var(--bg-well)';
+    badge.style.color = isTwoStar ? 'var(--ink-primary)' : 'var(--ink-secondary)';
+  }
+  if (synGrp) synGrp.classList.remove('hidden');
+  if (helperRow) {
+    const hasZh = Boolean(zhSlot && zhSlot.children && zhSlot.children.length > 0);
+    helperRow.classList.remove('hidden');
+  }
+}
+
+function toggleTierDiffMode() {
+  const q = getActiveQuestion();
+  if (!isTierSelectable(q)) return;
+  const nextMode = getTierDiffMode(q) === 2 ? 1 : 2;
+  setTierDiffMode(nextMode);
+}
+
+function setTierDiffMode(mode) {
+  const q = getActiveQuestion();
+  if (!isTierSelectable(q)) return;
+  const targetMode = mode === 2 ? 2 : 1;
+  const curMode = getTierDiffMode(q);
+  if (targetMode === curMode) return;
+  const editor = document.getElementById('codeEditor');
+  if (editor) {
+    const _dk = lsDraftKey(q.id); // v9.17 fix: 難度草稿按帳戶分開（原本同一部電腦不同同學會見到對方草稿）
+    try { if (_dk) localStorage.setItem(_dk + '_d' + curMode, editor.value || ''); } catch (e) {}
+  }
+  _tierDiffPref[q.id] = targetMode;
+  syncTierDiffUI(q);
+  if (editor) {
+    let savedModeDraft = null;
+    try { const _dk2 = lsDraftKey(q.id); if (_dk2) savedModeDraft = localStorage.getItem(_dk2 + '_d' + targetMode); } catch (e) {}
+    const effS = getEffectiveStarter(q);
+    editor.value = (savedModeDraft !== null && (String(savedModeDraft).trim().length > 0 || !effS)) ? savedModeDraft : effS;
+    markAuditSystemFill(editor.value);
+    updateLineNumbers();
+  }
+  showToast(targetMode === 2 ? '已切換至 ★★ 難度二星（空白編程框）' : '已切換至 ★ 難度一星');
+}

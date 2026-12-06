@@ -1,23 +1,27 @@
 // =========================================================================
 // PYTHON LAB v7.1 — CONFIG, CONSTANTS & GLOBAL STATE
 // =========================================================================
-const APP_VERSION = '2026.12.04-v8.14.15';
+const APP_TERM = 't1';
+const APP_VERSION = '2026.12.06-t1-v9.16.8';
 const APP_VERSION_LABEL = 'Python Lab V3';
-const APP_UPDATED_AT = '2026-12-04  11:10:00';
+const APP_UPDATED_AT = '2026-12-05  00:22:00';
 
-const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbxH9ECHTX-6AmQspSoqz-XTyF50q81NGJPFUzJhOvneoPaC48okmOkAn8nNQ26OmdbV/exec";
+const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbxmkM55ieKiKMJOMdbugd3plOSKgNfNeFZjWeZdZOj1ukMFTZCYOaExy_mIrkKUHWME/exec";
 const GOOGLE_CLIENT_ID = "13333491283-9l610elv8e5vqglneb26nq9risf8i11a.apps.googleusercontent.com";
 const ALLOWED_DOMAIN = "frcss.edu.hk";
 
 const TEACHER_EMAILS = ['cot@frcss.edu.hk'];
-const ALLOWED_STUDENT_WHITELIST = { 'co.zoee@gmail.com': '周同學' };
+const ALLOWED_STUDENT_WHITELIST = {};
 
-const ACTIVE_USER_KEY = 'hkdse_py_class_v1_user';
-const GAS_URL_KEY = 'hkdse_py_class_v1_gas_url';
-const GOOGLE_CID_KEY = 'hkdse_py_class_v1_google_cid';
-const ALLOWED_DOM_KEY = 'hkdse_py_class_v1_allowed_dom';
-const THEME_KEY = 'pl_v7_theme';
-const SIDEBAR_KEY = 'pl_v7_desktop_sidebar_open';
+const ACTIVE_USER_KEY = 'hkdse_py_t1_user';
+const GAS_URL_KEY = 'hkdse_py_t1_gas_url';
+const GOOGLE_CID_KEY = 'hkdse_py_t1_google_cid';
+const ALLOWED_DOM_KEY = 'hkdse_py_t1_allowed_dom';
+const THEME_KEY = 'pl_t1_theme';
+const SIDEBAR_KEY = 'pl_t1_desktop_sidebar_open';
+const SESSION_LOGIN_AT_KEY = 'hkdse_py_t1_login_at';
+const SESSION_DURATION_MS = 2 * 60 * 60 * 1000;
+const SESSION_WARN_BEFORE_MS = 5 * 60 * 1000;
 
 function getGasUrl() {
   return GAS_WEBAPP_URL;
@@ -58,11 +62,7 @@ const LESSON_SHORT_TITLES = {
 
 const PRACTICE_TAXONOMY = [
   { catNum: 1, catKey: "TOPIC_D1_D2", catTitle: "解難、變量與條件", subs: [["1.1", "問題建構與流程"], ["1.2", "變量運算與條件"], ["1.3", "基礎編寫與找輸出"]] },
-  { catNum: 2, catKey: "TOPIC_D3_D6", catTitle: "循環、一維陣列與除錯", subs: [["2.1", "循環與算法追蹤"], ["2.2", "一維陣列操作"], ["2.3", "循環陣列與除錯"]] },
-  { catNum: 3, catKey: "TOPIC_C_2D", catTitle: "二維陣列與巢狀循環", subs: [["3.1", "二維陣列概念"], ["3.2", "二維陣列編寫"], ["3.3", "巢狀循環找輸出"]] },
-  { catNum: 4, catKey: "TOPIC_C_SUB", catTitle: "子程式與模組化", subs: [["4.1", "參數與作用域"], ["4.2", "子程式編寫"], ["4.3", "子程式找輸出"]] },
-  { catNum: 5, catKey: "TOPIC_C_DS", catTitle: "數據結構", subs: [["5.1", "堆疊隊列與鏈表"], ["5.2", "數據結構編寫"], ["5.3", "數據結構找輸出"]] },
-  { catNum: 6, catKey: "TOPIC_C_SORT_FILE", catTitle: "檢索、排序與檔案", subs: [["6.1", "檢索與三大排序"], ["6.2", "檢索排序實作"], ["6.3", "字串與檔案讀寫"]] }
+  { catNum: 2, catKey: "TOPIC_D3_D6", catTitle: "循環、一維陣列與除錯", subs: [["2.1", "循環與算法追蹤"], ["2.2", "一維陣列操作"], ["2.3", "循環陣列與除錯"]] }
 ];
 
 const state = {
@@ -178,8 +178,6 @@ function isChapterUnlocked(ch) {
   const idx = list.findIndex((l) => Number(l.ch) === Number(ch));
   if (idx <= 0) return true;
   if (isTeacherUser()) return true;
-  const les = list[idx];
-  if (les && les.term === 2 && !isTerm2UnlockedForStudent()) return false;
   return getChapterStats(list[idx - 1].ch).cleared;
 }
 
@@ -215,4 +213,19 @@ function pickFirstTodoId(mod) {
     return pick.id;
   }
   return '';
+}
+
+const TEXTBOOK_STRUCT_CATS = ["全部", "順序與運算", "if 條件", "嵌套 if", "while 循環", "for 循環", "List 列表"];
+const TEXTBOOK_STRUCT_MAP = {"D1-01": "順序與運算", "D1-02": "順序與運算", "D1-03": "順序與運算", "CP-4.1a": "順序與運算", "CP-4.1b": "順序與運算", "CP-4.2a": "順序與運算", "CP-4.2b": "順序與運算", "CP-4.2c": "順序與運算", "CP-4.2d": "順序與運算", "CP-4.3": "順序與運算", "WB-D4-1": "順序與運算", "D1-04": "if 條件", "D1-05": "if 條件", "D1-06": "if 條件", "CP-4.5": "if 條件", "CP-4.6a": "if 條件", "CP-4.6b": "if 條件", "WB-D4-2": "嵌套 if", "D1-08": "while 循環", "D1-09": "while 循環", "D1-10": "while 循環", "CP-4.8": "while 循環", "D1-07": "for 循環", "CP-4.7a": "for 循環", "CP-4.7b": "for 循環", "CP-4.7c": "for 循環", "D2-01": "List 列表", "D2-02": "List 列表", "D2-03": "List 列表", "D2-04": "List 列表", "D2-05": "List 列表", "D2-06": "List 列表", "D2-07": "List 列表", "D2-08": "List 列表", "D2-09": "List 列表", "D2-10": "List 列表", "CP-5.1a": "List 列表", "CP-5.1b": "List 列表", "CP-5.2": "List 列表", "CP-5.3": "List 列表", "CP-5.4": "List 列表", "CP-5.5": "List 列表", "CP-5.6": "List 列表", "CP-5.7": "List 列表", "CP-5.8": "List 列表", "CP-5.9": "List 列表", "WB-D5-1": "List 列表", "WB-D5-2": "List 列表", "WB-D5-3": "List 列表", "WB-D7-1": "List 列表", "WB-D7-2": "List 列表"};
+function getTextbookStructCat(ex) {
+  if (!ex) return TEXTBOOK_STRUCT_CATS[1] || '其他';
+  if (TEXTBOOK_STRUCT_MAP[ex.id]) return TEXTBOOK_STRUCT_MAP[ex.id];
+  const txt = `${ex.title || ''} ${ex.concept || ''}`;
+  if (/二維|2D/i.test(txt)) return TEXTBOOK_STRUCT_CATS.includes('2D List') ? '2D List' : 'List 列表';
+  if (/嵌套.*if|嵌套條件/i.test(txt)) return '嵌套 if';
+  if (/while/i.test(txt)) return TEXTBOOK_STRUCT_CATS.includes('while 循環') ? 'while 循環' : 'while／for 循環';
+  if (/for/i.test(txt)) return TEXTBOOK_STRUCT_CATS.includes('for 循環') ? 'for 循環' : 'while／for 循環';
+  if (/列表|陣列|List/i.test(txt)) return TEXTBOOK_STRUCT_CATS.includes('List 列表') ? 'List 列表' : '數據結構';
+  if (/if|條件|選擇/i.test(txt)) return TEXTBOOK_STRUCT_CATS.includes('if 條件') ? 'if 條件' : '嵌套 if';
+  return TEXTBOOK_STRUCT_CATS[1] || '其他';
 }

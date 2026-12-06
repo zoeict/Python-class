@@ -48,6 +48,7 @@ function captureSilentAuditSnapshot(submittedText) {
 }
 
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && typeof maybeRefreshAppConfig === 'function') maybeRefreshAppConfig();
   if (document.hidden) {
     state.hiddenAt = Date.now();
   } else if (state.hiddenAt) {
@@ -73,7 +74,13 @@ function isIdTokenExpiredLocally(tok) {
   if (!tok) return true;
   const info = decodeJwtPayload(tok);
   if (!info || !info.exp) return true;
-  return (Number(info.exp) * 1000) <= (Date.now() + 15000);
+  const durMs = (typeof SESSION_DURATION_MS !== 'undefined') ? SESSION_DURATION_MS : (2 * 60 * 60 * 1000);
+  try {
+    const loginAt = Number(sessionStorage.getItem(typeof SESSION_LOGIN_AT_KEY !== 'undefined' ? SESSION_LOGIN_AT_KEY : 'hkdse_py_t1_login_at') || 0);
+    if (loginAt > 0 && Date.now() >= (loginAt + durMs)) return true;
+  } catch (e) {}
+  const sessionExpMs = info.iat ? (Number(info.iat) * 1000 + durMs) : ((Number(info.exp) + 3600) * 1000);
+  return sessionExpMs <= (Date.now() + 15000);
 }
 
 async function callCloudGrader(payload) {
@@ -82,9 +89,12 @@ async function callCloudGrader(payload) {
 
   const isGradeReq = payload && (payload.action === 'grade' || payload.action === 'submit_and_grade');
   const idToken = payload.idToken || getIdToken();
+  // v9.12 fix: 每次提交帶一個 reqId；網絡逾時自動重試時，後端唔會重複記錄／重複扣分
+  const reqId = isGradeReq ? (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)) : undefined;
 
   const graderPayload = {
     ...payload,
+    ...(reqId ? { reqId } : {}),
     email: payload.email || (state.student ? state.student.email : ''),
     idToken,
     ...(isGradeReq ? {
@@ -194,8 +204,8 @@ const _v7LoadingPromises = {};
 function _getSessionQCacheKey(mod) {
   const em = (state.student && state.student.email) ? String(state.student.email).toLowerCase() : 'anon';
   const t2 = state.term2OpenByTeacher ? '1' : '0';
-  const ver = (typeof APP_VERSION !== 'undefined' ? APP_VERSION : 'v8');
-  return `pl_qcache_${ver}_${mod}_${em}_${t2}`;
+  const ver = (typeof APP_VERSION !== 'undefined' ? APP_VERSION : 'v9');
+  return `pl_qcache_${ver}_${mod}_${em}`;
 }
 
 function _hydrateLoadedModule(mod, items) {
@@ -284,6 +294,11 @@ async function loadCloudProgressByEmail(email) {
   try {
     const res = await callCloudGrader({ action: 'load_progress', idToken, targetEmail: email });
     if (res && (res.status === 'success' || res.status === 'ok' || res.ok) && res.progress) {
+      // v9.13：改用後端簽發的 2 小時登入憑證（Google 憑證只有 1 小時效期）
+      if (res.sessionToken) {
+        try { sessionStorage.setItem('hkdse_py_id_token', res.sessionToken); } catch (e) {}
+        if (state.student) state.student.idToken = res.sessionToken;
+      }
       const p = res.progress;
       state.xp = Number(p.xp || 0);
       state.penalty = Number(p.penalty || 0);
@@ -334,10 +349,30 @@ async function fetchTeacherAnswer(kind, id) {
   return res;
 }
 
+let _lastAppConfigAt = 0;
+function maybeRefreshAppConfig() {
+  if (Date.now() - _lastAppConfigAt > 5 * 60 * 1000) fetchAppConfig();
+}
+
 async function fetchAppConfig() {
+  _lastAppConfigAt = Date.now();
   const prevOpen = Boolean(state.term2OpenByTeacher);
   const res = await callCloudGrader({ action: 'getAppConfig' });
   if (res && res.status === 'ok') {
+    // v9.13：老師按「清除題庫快取」後題庫版本會改變，已開住網頁的學生自動重新載入題目
+    if (res.bankVersion) {
+      const verKey = 'pl_t1_bank_ver';
+      let prevVer = '';
+      try { prevVer = localStorage.getItem(verKey) || ''; } catch (e) {}
+      if (prevVer !== res.bankVersion) {
+        try { localStorage.setItem(verKey, res.bankVersion); } catch (e) {}
+        if (prevVer) {
+          const loadedMods = ['quest', 'textbook', 'practice'].filter((m) => _v7LoadedModules[m]);
+          resetLoadedModulesCache();
+          if (state.student) loadedMods.forEach((m) => ensureModuleQuestionsLoaded(m, true, true));
+        }
+      }
+    }
     const nextOpen = Boolean(res.term2Unlocked);
     state.term2OpenByTeacher = nextOpen;
     const sw = document.getElementById('sw-unlockTerm2');
@@ -355,10 +390,25 @@ async function fetchAppConfig() {
   }
 }
 
+// v9.16.8：排行榜有同學姓名，要登入先顯示（後端亦會拒絕未登入嘅請求）
+function renderLeaderboardsLocked() {
+  ['lbOverallBody', 'lbSelfBody'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = '<div class="py-5 text-center t-ctrl" style="color: var(--ink-muted);">🔒 登入後先會顯示</div>';
+  });
+  ['lbOverallMy', 'lbSelfMy'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = ''; el.classList.add('hidden'); }
+  });
+}
+
 async function fetchHomeLeaderboard() {
   const email = state.student ? state.student.email : '';
   const idToken = getIdToken();
+  if (!email || !idToken) { renderLeaderboardsLocked(); return; }
   const res = await callCloudGrader({ action: 'getLeaderboard', email, idToken });
+  if (!state.student) { renderLeaderboardsLocked(); return; }
+  if (res && res.needLogin) { renderLeaderboardsLocked(); return; }
   if (res && res.ok && res.leaderboards && typeof renderHomeLeaderboards === 'function') {
     renderHomeLeaderboards(res.leaderboards, res.myRank || {});
   }
@@ -383,3 +433,80 @@ async function fetchHomeStudentProfile(targetEmail = '') {
     if (typeof renderHomeProfile === 'function') renderHomeProfile(activeProf);
   }
 }
+
+// =========================================================================
+// v9.16.5：自動錯誤記錄 —— 網頁出現程式錯誤時，自動送去後端「Errors」工作表
+// （每次開網頁最多送 8 條；同一個錯誤只送一次；送唔到都唔會影響同學使用）
+// =========================================================================
+(function () {
+  const MAX_PER_PAGE = 8;
+  const seen = {};
+  let sent = 0;
+
+  function currentContext() {
+    let tab = '';
+    let qid = '';
+    try {
+      tab = (typeof state !== 'undefined' && state && state.tab) ? state.tab : '';
+      if (tab && tab !== 'home' && tab !== 'sandbox' && typeof getActiveQuestion === 'function') {
+        const q = getActiveQuestion();
+        qid = q ? q.id : '';
+      }
+    } catch (e) {}
+    return { tab, qid };
+  }
+
+  function reportClientError(kind, message, source, stack) {
+    try {
+      const msg = String(message || '').slice(0, 500);
+      if (!msg || msg === 'Script error.') return; // 跨網域腳本（例如瀏覽器擴充功能）冇詳細資料，唔記錄
+      const key = kind + '|' + msg + '|' + String(source || '');
+      if (seen[key] || sent >= MAX_PER_PAGE) return;
+      seen[key] = true;
+      sent += 1;
+      const url = (typeof getGasUrl === 'function') ? getGasUrl() : '';
+      if (!url) return;
+      const ctx = currentContext();
+      let idToken = '';
+      try { idToken = (typeof getIdToken === 'function') ? getIdToken() : ''; } catch (e) {}
+      const payload = {
+        action: 'log_client_error',
+        idToken,
+        kind,
+        message: msg,
+        source: String(source || '').slice(0, 300),
+        stack: String(stack || '').slice(0, 1500),
+        tab: ctx.tab,
+        qid: ctx.qid,
+        version: (typeof APP_VERSION !== 'undefined') ? APP_VERSION : '',
+        page: String(location.pathname || '').slice(0, 200),
+        ua: String(navigator.userAgent || '').slice(0, 200)
+      };
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        keepalive: true
+      }).catch(() => {});
+    } catch (e) {}
+  }
+
+  window.addEventListener('error', (ev) => {
+    // 圖片／檔案載入失敗（ev.target 唔係 window）都記錄低
+    if (ev && ev.target && ev.target !== window && (ev.target.src || ev.target.href)) {
+      reportClientError('resource', '載入失敗：' + (ev.target.src || ev.target.href), ev.target.tagName || '', '');
+      return;
+    }
+    const err = ev && ev.error;
+    const where = ev ? `${ev.filename || ''}:${ev.lineno || 0}:${ev.colno || 0}` : '';
+    reportClientError('error', (ev && ev.message) || (err && err.message) || '', where, err && err.stack);
+  }, true);
+
+  window.addEventListener('unhandledrejection', (ev) => {
+    const r = ev ? ev.reason : null;
+    const msg = (r && r.message) ? r.message : String(r);
+    reportClientError('promise', msg, '', r && r.stack);
+  });
+
+  window.reportClientError = reportClientError;
+})();

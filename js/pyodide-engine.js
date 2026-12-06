@@ -100,6 +100,7 @@ async function initPyodideEngine() {
         tries++;
       }
       if (typeof loadPyodide !== 'function') {
+        if (typeof window.reportClientError === 'function') window.reportClientError('pyodide', 'Python 引擎檔案（pyodide.js）8 秒內未能載入', 'initPyodideEngine', '');
         _pyodideInitPromise = null;
         return null;
       }
@@ -110,6 +111,7 @@ async function initPyodideEngine() {
       return state.pyodide;
     } catch (err) {
       console.warn('Pyodide init error:', err);
+      if (typeof window.reportClientError === 'function') window.reportClientError('pyodide', 'Python 引擎載入失敗：' + String((err && err.message) || err), 'initPyodideEngine', err && err.stack);
       _pyodideInitPromise = null;
       return null;
     }
@@ -178,7 +180,10 @@ try:
     with contextlib.redirect_stdout(_buf):
         exec(compile(_user_code, "<student.py>", "exec"), _ns)
 except Exception as e:
-    _err = f"{type(e).__name__}: {e}"
+    import traceback as _tbm
+    _lns = [f.lineno for f in _tbm.extract_tb(e.__traceback__) if f.filename == "<student.py>"]
+    if isinstance(e, SyntaxError) and getattr(e, "lineno", None): _lns = [e.lineno]
+    _err = (f"第 {_lns[-1]} 行出錯 → " if _lns else "") + f"{type(e).__name__}: {e}"
 finally:
     _sys.settrace(None)
 _final_out = _buf.getvalue()
@@ -349,7 +354,7 @@ _compile_err = ""
 try:
     _compiled = compile(_batch_code, "<student.py>", "exec")
 except Exception as _ce:
-    _compile_err = f"{type(_ce).__name__}: {_ce}"
+    _compile_err = (f"第 {_ce.lineno} 行出錯 → " if getattr(_ce, "lineno", None) else "") + f"{type(_ce).__name__}: {_ce}"
 if _compile_err:
     _outs = ["" for _ in _stdins]
     _errs = [_compile_err for _ in _stdins]
@@ -389,7 +394,9 @@ for _sin in ([] if _compile_err else _stdins):
         with contextlib.redirect_stdout(_buf):
             exec(_compiled, _ns)
     except Exception as _e:
-        _err = f"{type(_e).__name__}: {_e}"
+        import traceback as _tbm
+        _lns = [f.lineno for f in _tbm.extract_tb(_e.__traceback__) if f.filename == "<student.py>"]
+        _err = (f"第 {_lns[-1]} 行出錯 → " if _lns else "") + f"{type(_e).__name__}: {_e}"
     finally:
         _sys.settrace(None)
     _o = _buf.getvalue()
