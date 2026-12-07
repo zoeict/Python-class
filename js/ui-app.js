@@ -999,6 +999,18 @@ function renderSegmentedQuestionNav(list, activeId, autoSyncPage = true) {
     return;
   }
 
+  const activeQ = getActiveQuestion();
+  let fullList = [];
+  if (state.tab === 'graded') {
+    const ch = activeQ ? activeQ.ch : 1;
+    fullList = (typeof LEVELS !== 'undefined' ? LEVELS : []).filter((q) => Number(q.ch) === Number(ch));
+  } else {
+    fullList = getFullTabList();
+  }
+  const origNumMap = new Map();
+  fullList.forEach((q, i) => origNumMap.set(q.id, i + 1));
+  const getOrigNum = (q, fallbackIdx) => (q && origNumMap.has(q.id)) ? origNumMap.get(q.id) : (fallbackIdx + 1);
+
   if (state.tab === 'graded') {
     rangeEl?.classList.add('hidden');
     row2El.classList.add('hidden');
@@ -1011,7 +1023,7 @@ function renderSegmentedQuestionNav(list, activeId, autoSyncPage = true) {
       if (locked) cls.push('is-locked');
       if (isAct) cls.push('is-active');
       else if (passed) cls.push('is-passed');
-      const numLabel = String(idx + 1);
+      const numLabel = String(getOrigNum(q, idx));
       return `<button type="button" title="${escapeHtml(q.id)}" class="${cls.join(' ')}" data-qid="${escapeHtml(q.id)}" onclick="selectQuestion(this.dataset.qid, true)">${numLabel}${locked ? ' 🔒' : ''}</button>`;
     }).join('');
     return;
@@ -1034,9 +1046,11 @@ function renderSegmentedQuestionNav(list, activeId, autoSyncPage = true) {
     if (totalPages > 1) {
       rangeEl.classList.remove('hidden');
       rangeEl.innerHTML = Array.from({ length: totalPages }, (_, p) => {
-        const s = p * pageSize + 1;
-        const e = Math.min(list.length, (p + 1) * pageSize);
-        return `<button type="button" class="q-range-btn ${p === curPage ? 'is-active' : ''}" onclick="setQuestionNavPage(${p})">${s}–${e}</button>`;
+        const startIdx = p * pageSize;
+        const endIdx = Math.min(list.length, (p + 1) * pageSize) - 1;
+        const s = getOrigNum(list[startIdx], startIdx);
+        const e = getOrigNum(list[endIdx], endIdx);
+        return `<button type="button" class="q-range-btn ${p === curPage ? 'is-active' : ''}" onclick="setQuestionNavPage(${p})">${s === e ? s : `${s}–${e}`}</button>`;
       }).join('');
     } else {
       rangeEl.classList.add('hidden');
@@ -1052,8 +1066,9 @@ function renderSegmentedQuestionNav(list, activeId, autoSyncPage = true) {
     const cls = ['q-num-chip'];
     if (isAct) cls.push('is-active');
     else if (passed) cls.push('is-passed');
-    const label = String(absIdx + 1);
-    const tip = state.tab === 'textbook' ? shortenCatalogTitle(q.title) : `第 ${absIdx + 1} 題`;
+    const origNum = getOrigNum(q, absIdx);
+    const label = String(origNum);
+    const tip = state.tab === 'textbook' ? shortenCatalogTitle(q.title) : `第 ${origNum} 題`;
     return `<button type="button" title="${escapeHtml(tip)}" class="${cls.join(' ')}" data-qid="${escapeHtml(q.id)}" onclick="selectQuestion(this.dataset.qid, true)">${escapeHtml(label)}</button>`;
   }).join('');
 
