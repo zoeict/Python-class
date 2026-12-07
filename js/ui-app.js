@@ -888,6 +888,11 @@ function isItemPassed(item) {
 
 function setFilter(f) {
   state.filter = f;
+  const pillList = getPillBarQuestions();
+  if (pillList.length && !pillList.some((q) => q.id === state.activeId[state.tab])) {
+    selectQuestion(pillList[0].id, false);
+    return;
+  }
   renderPractice();
 }
 
