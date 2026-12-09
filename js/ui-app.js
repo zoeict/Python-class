@@ -401,6 +401,13 @@ function syncHomeProgress() {
   setEl('hero-row-graded-num', `${g}/${gTot}`);
   setEl('hero-row-textbook-num', `${t}/${tTot}`);
   setEl('hero-row-extra-num', `${e}/${eTot}`);
+  { // v9.17.7：MC 錯滿 3 次（已揭曉答案、唔計分）題數
+    const rv = practiceState.revealed || {};
+    const nRv = Object.keys(rv).filter((id) => rv[id] && !(practiceState.done || {})[id]).length;
+    const rvBox = document.getElementById('hero-extra-revealed');
+    if (rvBox) rvBox.classList.toggle('hidden', nRv === 0);
+    setEl('hero-extra-revealed-num', String(nRv));
+  }
 
   if (typeof updateProgrammingRadar === 'function' && !state.selectedTargetEmail) {
     updateProgrammingRadar();

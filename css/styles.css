@@ -451,13 +451,16 @@ html[data-theme="dark"] .mcq-opt:hover { border-color: #E6FF00; }
 .mcq-opt.is-disabled { pointer-events: none; opacity: 0.72; }
 .mcq-opt.is-correct.is-disabled { opacity: 1; }
 .mcq-opt.is-wrong { background: var(--accent-err-soft); border-color: var(--accent-err); color: var(--accent-err); }
-/* v9.17.6：揀咗／對錯狀態下，選項內嘅 code 字跟返選項字色（深色模式唔會黑底黑字） */
+/* v9.17.7：揀咗／對錯狀態下，選項內嘅 code 字跟返選項字色（深色模式唔會黑底黑字） */
 .mcq-opt.is-selected code, .mcq-opt.is-correct code, .mcq-opt.is-wrong code {
   color: inherit !important;
   background: rgba(127, 127, 127, 0.14) !important;
   border-color: rgba(127, 127, 127, 0.35) !important;
 }
 .mcq-opt.is-selected code { background: rgba(17, 17, 17, 0.08) !important; border-color: rgba(17, 17, 17, 0.28) !important; color: #111111 !important; }
+/* 計分練習選項字母圈冇設字色，揀咗之後會黑底黑字：統一用黑底黃字 */
+.mcq-opt.is-selected > span:first-child { background: #111111 !important; color: #E6FF00 !important; }
+.mcq-opt > span:first-child { color: var(--ink-primary); }
 
 /* Slide-Out Drawers */
 .drawer-backdrop { position: fixed; inset: 0; background: rgba(17, 17, 17, 0.45); backdrop-filter: blur(4px); z-index: 60; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
